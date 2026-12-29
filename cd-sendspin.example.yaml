@@ -117,21 +117,82 @@ button:
     on_press:
       - lambda: "id(cd_deck).eject();"
 
+number:
+  - platform: template
+    id: cd_select_track
+    name: "CD Select Track"
+    min_value: 1
+    max_value: 99
+    step: 1
+    mode: box
+    optimistic: false
+    lambda: |-
+      const uint8_t trk = id(cd_deck).current_track();
+      return trk > 0 ? static_cast<float>(trk) : 1.0f;
+    set_action:
+      - lambda: |-
+          const uint8_t max_t = id(cd_deck).total_tracks();
+          const uint8_t req = static_cast<uint8_t>(x);
+          if (max_t > 0 && req >= 1 && req <= max_t) {
+            id(cd_deck).select_track(req);
+          }
+
+select:
+  - platform: template
+    id: cd_repeat_mode
+    name: "CD Repeat"
+    options:
+      - "Off"
+      - "One"
+      - "All"
+    optimistic: false
+    lambda: "return std::string(id(cd_deck).repeat_mode_str());"
+    set_action:
+      - lambda: |-
+          if (x == "One") {
+            id(cd_deck).set_repeat_mode(esphome::cd_audio::RepeatMode::ONE);
+          } else if (x == "All") {
+            id(cd_deck).set_repeat_mode(esphome::cd_audio::RepeatMode::ALL);
+          } else {
+            id(cd_deck).set_repeat_mode(esphome::cd_audio::RepeatMode::OFF);
+          }
+
 text_sensor:
+  - platform: template
+    name: "CD Drive Vendor"
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: "return id(cd_deck).drive_vendor();"
+
+  - platform: template
+    name: "CD Drive Model"
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: "return id(cd_deck).drive_model();"
+
+  - platform: template
+    name: "CD Drive Serial"
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: "return id(cd_deck).drive_serial();"
+
   - platform: template
     name: "CD USB Status"
     update_interval: 1s
     lambda: "return std::string(id(cd_deck).usb_status());"
+
   - platform: template
     id: cd_title
     name: "CD Title"
     update_interval: 1s
     lambda: "return id(cd_deck).current_title();"
+
   - platform: template
     id: cd_artist
     name: "CD Artist"
     update_interval: 1s
     lambda: "return id(cd_deck).current_artist();"
+
   - platform: template
     id: cd_album
     name: "CD Album"

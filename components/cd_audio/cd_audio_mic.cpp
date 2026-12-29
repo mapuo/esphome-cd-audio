@@ -115,7 +115,6 @@ namespace esphome::cd_audio {
         xTaskCreatePinnedToCore(reader_task_trampoline, "cd_audio", 16384, this, 6, &this->task_, 1);
     }
 
-
     void CdAudioMicrophone::dump_config() {
         ESP_LOGCONFIG(TAG, "CD-DA USB Optical Microphone (44100 Hz, 16-bit, 2 ch)");
     }
@@ -158,6 +157,142 @@ namespace esphome::cd_audio {
     void CdAudioMicrophone::eject() {
         this->eject_req_.store(true);
         this->user_paused_.store(false);
+    }
+
+    void CdAudioMicrophone::select_track(uint8_t track_num) {
+        if (track_num == 0)
+            return;
+        this->user_paused_.store(false);
+        this->want_play_.store(true);
+        this->state_ = microphone::STATE_RUNNING;
+        this->target_track_.store(track_num);
+    }
+
+    void CdAudioMicrophone::cycle_repeat_mode() {
+        const uint8_t next = (this->repeat_mode_.load() + 1) % 3;
+        this->repeat_mode_.store(next);
+    }
+
+    const char *CdAudioMicrophone::repeat_mode_str() const {
+        switch (this->repeat_mode()) {
+            case RepeatMode::ONE:
+                return "One";
+            case RepeatMode::ALL:
+                return "All";
+            default:
+                return "Off";
+        }
+    }
+
+    std::string CdAudioMicrophone::track_picker_options() const {
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        std::string out;
+        for (const auto &t: this->tracks_) {
+            if (t.is_data)
+                continue;
+            if (!out.empty())
+                out.push_back('\n');
+            char prefix[16];
+            if (!t.title.empty()) {
+                std::snprintf(prefix, sizeof(prefix), "%02u - ", t.track_num);
+                out += prefix;
+                out += t.title;
+            } else {
+                std::snprintf(prefix, sizeof(prefix), "Track %02u", t.track_num);
+                out += prefix;
+            }
+        }
+        return out.empty() ? std::string("No Disc") : out;
+    }
+
+    uint8_t CdAudioMicrophone::audio_track_at_index(size_t index) const {
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        size_t seen = 0;
+        for (const auto &t: this->tracks_) {
+            if (t.is_data)
+                continue;
+            if (seen == index)
+                return t.track_num;
+            ++seen;
+        }
+        return 0;
+    }
+
+    static std::string trim_ascii(const uint8_t *src, size_t len) {
+        std::string out;
+        out.reserve(len);
+        for (size_t i = 0; i < len; ++i) {
+            const uint8_t c = src[i];
+            if (c == 0x00)
+                break;
+            if (c >= 0x20 && c <= 0x7E)
+                out.push_back(static_cast<char>(c));
+        }
+        while (!out.empty() && out.back() == ' ')
+            out.pop_back();
+        size_t start = 0;
+        while (start < out.size() && out[start] == ' ')
+            ++start;
+        return out.substr(start);
+    }
+
+    std::string CdAudioMicrophone::drive_vendor() const {
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        return this->drive_vendor_;
+    }
+
+    std::string CdAudioMicrophone::drive_model() const {
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        return this->drive_model_;
+    }
+
+    std::string CdAudioMicrophone::drive_serial() const {
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        return this->drive_serial_;
+    }
+
+    void CdAudioMicrophone::read_drive_inquiry() {
+        std::string vendor;
+        std::string model;
+        std::string serial;
+
+        // Standard 36-byte INQUIRY (64-byte buffer for Full-Speed Bulk-IN alignment)
+        uint8_t std_inq[64]{};
+        uint8_t std_cdb[12]{0x12, 0x00, 0x00, 0x00, 36, 0x00, 0, 0, 0, 0, 0, 0};
+        if (this->bot_command_in(std_cdb, std_inq, sizeof(std_inq), 3000)) {
+            vendor = trim_ascii(std_inq + 8, 8);
+            model = trim_ascii(std_inq + 16, 16);
+        }
+
+        // VPD page 0x80: Unit Serial Number (EVPD = 1)
+        uint8_t vpd[64]{};
+        uint8_t vpd_cdb[12]{0x12, 0x01, 0x80, 0x00, sizeof(vpd), 0x00, 0, 0, 0, 0, 0, 0};
+        if (this->bot_command_in(vpd_cdb, vpd, sizeof(vpd), 3000) && vpd[1] == 0x80) {
+            const size_t slen = std::min<size_t>(vpd[3], sizeof(vpd) - 4);
+            serial = trim_ascii(vpd + 4, slen);
+        }
+        // Fallback: read the USB bridge's iSerialNumber string descriptor cached by USB Host
+        if (serial.empty() && this->dev_ != nullptr) {
+            usb_device_info_t dev_info{};
+            if (usb_host_device_info(this->dev_, &dev_info) == ESP_OK &&
+                dev_info.str_desc_serial_num != nullptr) {
+                const usb_str_desc_t *sd = dev_info.str_desc_serial_num;
+                if (sd->bLength > 2) {
+                    const size_t chars = (sd->bLength - 2) / 2;
+                    for (size_t i = 0; i < chars; ++i) {
+                        const uint16_t wc = sd->wData[i];
+                        if (wc >= 0x20 && wc <= 0x7E) {
+                            serial.push_back(static_cast<char>(wc));
+                        }
+                    }
+                }
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        this->drive_vendor_ = std::move(vendor);
+        this->drive_model_ = std::move(model);
+        this->drive_serial_ = std::move(serial);
     }
 
     bool CdAudioMicrophone::attach_optical_device(uint8_t addr) {
@@ -219,6 +354,7 @@ namespace esphome::cd_audio {
         }
         std::snprintf(this->usb_status_, sizeof(this->usb_status_),
                       "attached in=0x%02X out=0x%02X", this->ep_in_, this->ep_out_);
+        this->read_drive_inquiry();
         this->dev_connected_.store(true);
         ESP_LOGI(TAG, "USB optical drive attached (addr=%u, %s)", addr, this->usb_status_);
         return true;
@@ -228,6 +364,7 @@ namespace esphome::cd_audio {
         this->dev_connected_.store(false);
         this->disc_loaded_.store(false);
         this->current_track_.store(0);
+        this->target_track_.store(0);
         this->tracks_.clear();
         this->update_now_playing_text(SIZE_MAX);
         this->flush_rb_.store(true);
@@ -240,6 +377,11 @@ namespace esphome::cd_audio {
         }
         this->ep_in_ = 0;
         this->ep_out_ = 0;
+
+        std::lock_guard<std::mutex> lock(this->meta_mutex_);
+        this->drive_vendor_.clear();
+        this->drive_model_.clear();
+        this->drive_serial_.clear();
     }
 
     void CdAudioMicrophone::on_shutdown() {
@@ -338,6 +480,7 @@ namespace esphome::cd_audio {
                             self->disc_loaded_.store(false);
                             self->tracks_.clear();
                             self->current_track_.store(0);
+                            self->target_track_.store(0);
                             self->elapsed_sec_.store(0);
                             self->update_now_playing_text(SIZE_MAX);
                             self->flush_rb_.store(true);
@@ -352,6 +495,7 @@ namespace esphome::cd_audio {
                         self->disc_loaded_.store(false);
                         self->tracks_.clear();
                         self->current_track_.store(0);
+                        self->target_track_.store(0);
                         self->update_now_playing_text(SIZE_MAX);
                         self->flush_rb_.store(true);
                         self->disc_gen_.fetch_add(1);
@@ -394,6 +538,21 @@ namespace esphome::cd_audio {
                         self->flush_rb_.store(true);
                     }
 
+                    const uint8_t jump = self->target_track_.exchange(0);
+                    if (jump != 0 && !self->tracks_.empty()) {
+                        for (size_t i = 0; i < self->tracks_.size(); ++i) {
+                            if (self->tracks_[i].track_num == jump && !self->tracks_[i].is_data) {
+                                idx = i;
+                                lba = self->tracks_[idx].start_lba;
+                                self->current_track_.store(self->tracks_[idx].track_num);
+                                self->elapsed_sec_.store(0);
+                                self->update_now_playing_text(idx);
+                                self->flush_rb_.store(true);
+                                break;
+                            }
+                        }
+                    }
+
                     if (!self->want_play_.load() || idx >= self->tracks_.size()) {
                         vTaskDelay(pdMS_TO_TICKS(30));
                         continue;
@@ -401,11 +560,41 @@ namespace esphome::cd_audio {
 
                     const auto &t = self->tracks_[idx];
                     if (t.is_data || lba >= t.end_lba) {
-                        if (++idx < self->tracks_.size()) {
+                        const RepeatMode mode = self->repeat_mode();
+                        if (!t.is_data && mode == RepeatMode::ONE) {
+                            lba = t.start_lba;
+                            self->elapsed_sec_.store(0);
+                            self->flush_rb_.store(true);
+                            continue;
+                        }
+
+                        // Advance to next audio track (skipping data tracks)
+                        size_t next_idx = idx + 1;
+                        while (next_idx < self->tracks_.size() && self->tracks_[next_idx].is_data) {
+                            ++next_idx;
+                        }
+
+                        if (next_idx < self->tracks_.size()) {
+                            idx = next_idx;
                             lba = self->tracks_[idx].start_lba;
                             self->current_track_.store(self->tracks_[idx].track_num);
                             self->update_now_playing_text(idx);
                             self->flush_rb_.store(true);
+                        } else if (mode == RepeatMode::ALL) {
+                            size_t first_audio = 0;
+                            while (first_audio < self->tracks_.size() && self->tracks_[first_audio].is_data) {
+                                ++first_audio;
+                            }
+                            if (first_audio < self->tracks_.size()) {
+                                idx = first_audio;
+                                lba = self->tracks_[idx].start_lba;
+                                self->current_track_.store(self->tracks_[idx].track_num);
+                                self->update_now_playing_text(idx);
+                                self->flush_rb_.store(true);
+                            } else {
+                                self->want_play_.store(false);
+                                self->current_track_.store(0);
+                            }
                         } else {
                             self->want_play_.store(false);
                             self->current_track_.store(0);

@@ -108,6 +108,16 @@ binary_sensor:
 | current_artist()                 | std::string  | UTF-8 track performer from CD-TEXT (falls back to album artist)                        |
 | current_album()                  | std::string  | UTF-8 album title from CD-TEXT (pack track 0)                                          |
 | usb_status()                     | const char * | Diagnostic USB attachment string (for example attached in=0x81 out=0x02)               |
+| select_track(uint8_t)                     | void | jumps directly to a 1-based audio track number and clears manual pause |
+| set_repeat_mode(RepeatMode)                     | void | selects OFF, ONE, or ALL looping behavior |
+| cycle_repeat_mode()                     | void | steps to the next repeat setting (Off -> One -> All) |
+| repeat_mode()                     | RepeatMode| returns the active repeat enum value|
+| repeat_mode_str()                     | const char * | returns "Off", "One", or "All" for template selects and labels |
+| track_picker_options()             | std::string           | builds newline-separated track labels for an LVGL roller widget |
+| audio_track_at_index(size_t)       | uint8_t                | maps a 0-based roller selection back to its audio track number |
+| drive_vendor()                     | std::string   | reads the optical drive vendor string from SCSI inquiry data |
+| drive_model()                      | std::string  | reads the optical drive model name from SCSI inquiry data |
+| drive_serial()                     | std::string   | reads unit serial via VPD 0x80 or the USB bridge descriptor fallback |
 
 ## Limitations
 

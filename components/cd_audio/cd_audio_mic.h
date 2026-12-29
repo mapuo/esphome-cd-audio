@@ -17,6 +17,12 @@
 namespace esphome::cd_audio {
     static constexpr size_t kCdSectorBytes = 2352; // 588 frames s16le stereo @ 44.1 kHz
 
+    enum class RepeatMode : uint8_t {
+        OFF = 0,
+        ONE = 1,
+        ALL = 2,
+    };
+
     struct CdTrack {
         uint8_t track_num{0};
         bool is_data{false};
@@ -58,16 +64,40 @@ namespace esphome::cd_audio {
         const char *usb_status() const { return this->usb_status_; }
 
         std::string current_title() const;
+
         std::string current_artist() const;
+
         std::string current_album() const;
 
+        std::string track_picker_options() const;
+
+        uint8_t audio_track_at_index(size_t index) const;
+
         void pause_playback();
+
         void resume_playback();
+
         bool is_paused() const { return this->user_paused_.load(); }
+
         bool signal_active() const {
             return this->disc_loaded_.load() && !this->user_paused_.load();
         }
 
+        void select_track(uint8_t track_num);
+
+        void set_repeat_mode(RepeatMode mode) { this->repeat_mode_.store(static_cast<uint8_t>(mode)); }
+
+        void cycle_repeat_mode();
+
+        RepeatMode repeat_mode() const { return static_cast<RepeatMode>(this->repeat_mode_.load()); }
+
+        const char *repeat_mode_str() const;
+
+        std::string drive_vendor() const;
+
+        std::string drive_model() const;
+
+        std::string drive_serial() const;
 
     protected:
         static void reader_task_trampoline(void *arg);
@@ -87,8 +117,12 @@ namespace esphome::cd_audio {
         bool read_cd_sectors(uint32_t lba, uint8_t count, uint8_t *dst);
 
         char usb_status_[64]{"waiting_for_usb"};
+
         void read_cd_text();
+
         void update_now_playing_text(size_t track_idx);
+
+        void read_drive_inquiry();
 
         mutable std::mutex meta_mutex_;
         std::string album_title_;
@@ -123,5 +157,10 @@ namespace esphome::cd_audio {
         std::atomic<uint8_t> total_tracks_{0};
         std::atomic<uint32_t> disc_gen_{1};
         std::atomic<bool> user_paused_{false};
+        std::atomic<uint8_t> target_track_{0}; // 0 = no pending direct jump
+        std::atomic<uint8_t> repeat_mode_{static_cast<uint8_t>(RepeatMode::OFF)};
+        std::string drive_vendor_;
+        std::string drive_model_;
+        std::string drive_serial_;
     };
 } // namespace esphome::cd_audio
