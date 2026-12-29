@@ -1,0 +1,137 @@
+esphome:
+  name: cd-audio-source
+  friendly_name: "CD Audio Source"
+  on_boot:
+    priority: -100
+    then:
+      - microphone.capture: cd_deck
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [cd_audio]
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    advanced: { flash_chip: winbond }
+    type: esp-idf
+    version: recommended
+    sdkconfig_options:
+      CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE: "2048"
+      CONFIG_USB_HOST_HW_BUFFER_BIAS_IN: y
+      CONFIG_USB_HOST_HUBS_SUPPORTED: y
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: UART0
+  level: INFO
+
+api:
+  encryption:
+    key: !secret waveshare_encryption
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+  post_connect_roaming: false
+  ap:
+    ssid: "CD-Sendspin-Setup"
+
+captive_portal:
+mdns:
+ota:
+  - platform: esphome
+    encryption:
+
+web_server:
+  port: 80
+  version: 3
+  local: true
+  compression: gzip
+  log: false
+
+usb_host:
+
+microphone:
+  - platform: cd_audio
+    id: cd_deck
+
+sendspin:
+  source:
+    microphone:
+      microphone: cd_deck
+      channels:
+        - 0
+        - 1
+      bits_per_sample: 16
+      gain_factor: 1
+
+binary_sensor:
+  - platform: template
+    name: "CD Disc Loaded"
+    lambda: "return id(cd_deck).signal_active();"
+    filters:
+      - delayed_on: 300ms
+    on_press:
+      - sendspin.source.set_signal:
+          present: true
+    on_release:
+      - sendspin.source.set_signal:
+          present: false
+  - platform: template
+    name: "CD Drive Connected"
+    lambda: "return id(cd_deck).dev_connected();"
+
+sensor:
+  - platform: template
+    name: "Reset Reason"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: "return static_cast<float>(esp_reset_reason());"
+  - platform: template
+    name: "CD Track"
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: "return id(cd_deck).current_track();"
+
+button:
+  - platform: template
+    name: "CD Previous Track"
+    on_press:
+      - lambda: "id(cd_deck).prev_track();"
+  - platform: template
+    name: "CD Next Track"
+    on_press:
+      - lambda: "id(cd_deck).next_track();"
+  - platform: template
+    name: "CD Eject"
+    on_press:
+      - lambda: "id(cd_deck).eject();"
+
+text_sensor:
+  - platform: template
+    name: "CD USB Status"
+    update_interval: 1s
+    lambda: "return std::string(id(cd_deck).usb_status());"
+  - platform: template
+    id: cd_title
+    name: "CD Title"
+    update_interval: 1s
+    lambda: "return id(cd_deck).current_title();"
+  - platform: template
+    id: cd_artist
+    name: "CD Artist"
+    update_interval: 1s
+    lambda: "return id(cd_deck).current_artist();"
+  - platform: template
+    id: cd_album
+    name: "CD Album"
+    update_interval: 1s
+    lambda: "return id(cd_deck).current_album();"
