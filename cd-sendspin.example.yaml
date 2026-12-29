@@ -8,9 +8,11 @@ esphome:
 
 external_components:
   - source:
-      type: local
-      path: components
+      type: git
+      url: https://github.com/mapuo/esphome-cd-audio
+      ref: main
     components: [cd_audio]
+    refresh: 1d
 
 esp32:
   variant: esp32s3
