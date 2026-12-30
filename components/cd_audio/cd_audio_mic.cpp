@@ -407,6 +407,8 @@ namespace esphome::cd_audio {
     void CdAudioMicrophone::clear_disc_session() {
         this->disc_gen_.fetch_add(1);
         this->disc_loaded_.store(false);
+        this->playback_state_.store(PlaybackState::STOPPED);
+        this->state_ = microphone::STATE_STOPPED;
         {
             std::lock_guard<std::mutex> lock(this->meta_mutex_);
             this->session_ = DiscSession{};
@@ -583,7 +585,7 @@ namespace esphome::cd_audio {
 
                 idx = first;
                 uint32_t start_off = 0;
-                PlaybackState next_state = this->playback_state_.load();
+                PlaybackState next_state = PlaybackState::PLAYING;
                 if (const auto saved = this->resume_store_.consume()) {
                     for (size_t i = 0; i < toc.tracks.size(); ++i) {
                         const auto &cand = toc.tracks[i];

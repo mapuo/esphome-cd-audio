@@ -57,7 +57,7 @@ namespace esphome::cd_audio {
 
     class CdAudioMicrophone : public Component, public microphone::Microphone {
     public:
-        void set_usb_host(void *host) { (void)host; }
+        void set_usb_host(void *host) { (void) host; }
 
         void setup() override;
 
@@ -106,7 +106,9 @@ namespace esphome::cd_audio {
         }
 
         bool signal_active() const {
-            return this->disc_loaded_.load() && this->playback_state_.load() == PlaybackState::PLAYING;
+            const PlaybackState s = this->playback_state_.load();
+            return this->disc_loaded_.load() && s != PlaybackState::PAUSED &&
+                   s != PlaybackState::OTA_HOLD;
         }
 
         uint8_t current_track() const;
