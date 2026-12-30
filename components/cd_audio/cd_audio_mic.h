@@ -99,6 +99,21 @@ namespace esphome::cd_audio {
 
         std::string drive_serial() const;
 
+        uint32_t track_duration_sec() const;
+
+        uint32_t disc_elapsed_sec() const;
+
+        uint32_t disc_total_sec() const;
+
+        uint8_t disc_progress_permille() const; // 0..1000 for the top bar
+
+        void prepare_for_ota();
+
+        void cancel_ota();
+
+        void set_ota_progress(int pct) { this->ota_progress_.store(pct); }
+        int ota_progress() const { return this->ota_progress_.load(); }
+
     protected:
         static void reader_task_trampoline(void *arg);
 
@@ -123,6 +138,17 @@ namespace esphome::cd_audio {
         void update_now_playing_text(size_t track_idx);
 
         void read_drive_inquiry();
+
+        void save_resume_to_nvs(uint8_t track_num, uint32_t sector_offset, bool was_paused);
+
+        bool consume_resume_from_nvs(uint8_t &track_num, uint32_t &sector_offset, bool &was_paused);
+
+        std::atomic<uint32_t> current_sector_offset_{0};
+        std::atomic<bool> ota_active_{false};
+        std::atomic<int> ota_progress_{-1};
+
+        void sync_playback_counters(uint64_t disc_sector_pos);
+
 
         mutable std::mutex meta_mutex_;
         std::string album_title_;
