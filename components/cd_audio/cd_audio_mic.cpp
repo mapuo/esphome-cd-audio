@@ -101,8 +101,11 @@ namespace esphome::cd_audio {
         if (cur == PlaybackState::PAUSED || cur == PlaybackState::OTA_HOLD) {
             return;
         }
-        this->playback_state_.store(PlaybackState::PLAYING);
         this->state_ = microphone::STATE_RUNNING;
+        if (!this->disc_loaded_.load()) {
+            return;
+        }
+        this->playback_state_.store(PlaybackState::PLAYING);
     }
 
     void CdAudioMicrophone::stop() {
